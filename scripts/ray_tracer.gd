@@ -16,10 +16,13 @@ const WORKGROUP_SIZE = 8
 @export var display_path: NodePath = \
     "../CanvasLayer/TextureRect"
 
-# The animation is controlled by a single state variable that
-# is manipulated via keyboard controls.
-var rotation_radians := 0.0
-@export var rotation_speed := 1.5
+#ratios and constants
+var simulation_phase := 0.0
+@export var simulation_speed := 0.5
+
+const EARTH_ORBIT_PERIOD_RATIO = 12.0
+const EARTH_ORBIT_RADIUS = 5.5
+const MOON_ORBIT_RADIUS = 1.5
 
 var rd: RenderingDevice
 var shader: RID
@@ -50,27 +53,29 @@ var initialized := false
 
 var sphere_data = [
 	{
+		#sun
 		"center": Vector3(0.0, 0.0, 0.0),
-		"radius": 1.5,
+		"radius": 2.0,
+		"material": 2
+	},
+	{	
+		#earth
+		"center": Vector3(EARTH_ORBIT_RADIUS, 0.0, 0.0),
+		"radius": 0.55,
+		"material": 1
+	},
+	{
+		#moon
+		"center": Vector3(EARTH_ORBIT_RADIUS + MOON_ORBIT_RADIUS, 0.0, 0.0),
+		"radius": 0.2,
 		"material": 0
+	},
+	{
+		#stars
+		"center": Vector3(0.0, 0.0, 0.0),
+		"radius": 100.0,
+		"material": 3
 	}
-	# add additional spheres as needed
-	#,
-	#{
-	#	"center": Vector3(0.0, 0.0, 0.0),
-	#	"radius": 1.0,
-	#	"material": 1
-	#},
-	#{
-	#	"center": Vector3(1.8, 0.0, 0.0),
-	#	"radius": 1.0,
-	#	"material": 2
-	#},
-	#{
-	#	"center": Vector3(0.0, 2.0, -1.0),
-	#	"radius": 0.65,
-	#	"material": 3
-	#}
 ]
 
 
@@ -157,6 +162,15 @@ func create_output_texture():
 # --------------------------------------------------
 
 func create_sphere_buffer():
+	var bytes := get_sphere_buffer_data()
+
+	sphere_buffer = rd.storage_buffer_create(
+		bytes.size(),
+		bytes
+	)
+
+
+func get_sphere_buffer_data() -> PackedByteArray:
 	var data := PackedFloat32Array()
 
 	for sphere in sphere_data:
@@ -177,11 +191,29 @@ func create_sphere_buffer():
 		data.append(0.0)
 
 	var bytes = data.to_byte_array()
+	return bytes
 
-	sphere_buffer = rd.storage_buffer_create(
-		bytes.size(),
-		bytes
-	)
+
+func update_sphere_buffer():
+	var bytes := get_sphere_buffer_data()
+	rd.buffer_update(sphere_buffer, 0, bytes.size(), bytes)
+
+#computes updated orbital positions for Earth and the Moon
+func update_sphere_positions():
+	var earth_angle = simulation_phase / EARTH_ORBIT_PERIOD_RATIO
+	var earth_center = Vector3(
+		cos(earth_angle),
+		0.0,
+		sin(earth_angle)
+	) * EARTH_ORBIT_RADIUS
+	var moon_center = earth_center + Vector3(
+		cos(simulation_phase),
+		0.0,
+		sin(simulation_phase)
+	) * MOON_ORBIT_RADIUS
+
+	sphere_data[1]["center"] = earth_center
+	sphere_data[2]["center"] = moon_center
 
 
 # --------------------------------------------------
@@ -371,7 +403,7 @@ func get_camera_data() -> PackedByteArray:
 	
 	# Rotation information / animation state
 	data.append_array(PackedFloat32Array([
-		rotation_radians,
+		simulation_phase,
 		0.0,
 		0.0,
 		0.0
@@ -451,12 +483,23 @@ func _process(delta):
 	if not initialized:
 		return
 
-	# Rotate using keyboard input.
+	var phase_delta = simulation_speed * delta
+
+	#left reverses time; right advances it.
 	if Input.is_action_pressed("rotate_left"):
-		rotation_radians -= rotation_speed * delta
+		simulation_phase -= phase_delta
 
 	if Input.is_action_pressed("rotate_right"):
-		rotation_radians += rotation_speed * delta
+		simulation_phase += phase_delta
+
+	#keeps simulation_phase bounded to one full orbital cycle
+	# TAU * EARTH_ORBIT_PERIOD_RATIO = 2 * PI * 12
+	simulation_phase = fposmod(
+		simulation_phase,
+		TAU * EARTH_ORBIT_PERIOD_RATIO
+	)
+	update_sphere_positions()
+	update_sphere_buffer()
 
 	render_frame()
 

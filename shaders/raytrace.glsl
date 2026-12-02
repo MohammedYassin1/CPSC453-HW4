@@ -38,6 +38,13 @@ uniform sampler2D texture2;
 layout(set = 0, binding = 5)
 uniform sampler2D texture3;
 
+const vec3 POINT_LIGHT_COLOR = vec3(1.0, 0.96, 0.88);
+const float POINT_LIGHT_INTENSITY = 1.0;
+const vec3 AMBIENT_ILLUMINATION = vec3(0.2);
+const float AMBIENT_REFLECTANCE = 0.2;
+const float DIFFUSE_REFLECTANCE = 0.8;
+const float PHONG_SHININESS = 48.0;
+
 
 // --------------------------------------------------
 // CAMERA PARAMETERS
@@ -239,26 +246,60 @@ void main() {
             hit_position - sphere.center_radius.xyz
         );
 
-        float rotation_angle = camera.texture_info.x;
-	  vec2 tex_uv = sphere_uv(normal, rotation_angle);
-
         int material_id = int(sphere.material.x);
+        float rotation_angle = camera.texture_info.x;
+        
+        //adjust texture rotation per material
+        if (material_id == 1) {
+            rotation_angle *= 27.0;
+        } else if (material_id == 3) {
+            rotation_angle = 0.0;
+        }
+
+        vec2 tex_uv = sphere_uv(normal, rotation_angle);
 
         color = sample_material(material_id, tex_uv);
 
-        // Simple directional lighting.
-        vec3 light_direction = normalize(
-            vec3(-1.0, 1.0, 2.0)
-        );
+        //computes Phong illumination from point light source
+        if (material_id != 2 && material_id != 3) {
+            vec3 light_position = spheres[0].center_radius.xyz;
+            vec3 to_light = light_position - hit_position;
+            vec3 light_direction = normalize(to_light);
+            vec3 view_direction = normalize(ray_origin - hit_position);
 
-        float diffuse = max(
-            dot(normal, light_direction),
-            0.0
-        );
+            //Ks: moon gets a weaker highlight earth gets a stronger highlight 
+            float specular_strength = material_id == 0 ? 0.12 : 0.25;
+            
+            //cosz(a): lower shininess on the moon than earth 
+            float shininess = material_id == 0 ? 24.0 : PHONG_SHININESS;
+            
+            //cos(theata i)
+            float cos_theta_i = max(
+                dot(normal, light_direction),
+                0.0
+            );
+            
+            //cos(a)
+            vec3 reflected_light = reflect(-light_direction, normal);
+            float cos_alpha = max(
+                dot(reflected_light, view_direction),
+                0.0
+            );
+            
+            //Ia
+            vec3 ambient_illumination = AMBIENT_ILLUMINATION;
+            
+            //Ii
+            vec3 incident_illumination = POINT_LIGHT_COLOR * POINT_LIGHT_INTENSITY;
 
-        float ambient = 0.2;
-
-        color *= ambient + 0.8 * diffuse;
+            //combines Ka*Ia (ambient), Ii * Kd * cos(theta i) (diffuse), Ii * Ks * cosz(a) (specular)
+            color = AMBIENT_REFLECTANCE *
+                ambient_illumination * color +
+                incident_illumination * (
+                    DIFFUSE_REFLECTANCE * color * cos_theta_i +
+                    specular_strength * pow(cos_alpha, shininess)
+                );
+        }
 
     }
     else {
